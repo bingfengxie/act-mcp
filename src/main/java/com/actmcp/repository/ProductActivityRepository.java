@@ -8,7 +8,6 @@ import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
 
 import java.sql.PreparedStatement;
-import java.sql.Statement;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
@@ -82,7 +81,7 @@ public class ProductActivityRepository {
                         (act_id, act_type, poi_id, sku_id, upc, product_discount_json,
                          created_by, created_at, updated_by, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, Statement.RETURN_GENERATED_KEYS);
+                    """, new String[]{"id"});
             ps.setLong(1, activity.actId());
             ps.setInt(2, activity.actType());
             ps.setLong(3, activity.poiId());

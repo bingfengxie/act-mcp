@@ -5,7 +5,6 @@ import com.actmcp.controller.ProductActivityController;
 import com.actmcp.controller.StatsController;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,8 +22,10 @@ import org.springframework.web.client.RestClient;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -42,27 +43,44 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class ActivityApiIntegrationTest {
 
-    private static final Path TEST_DB;
+    private static final String DB_HOST = env("ACT_MCP_TEST_DB_HOST", "127.0.0.1");
+    private static final String DB_PORT = env("ACT_MCP_TEST_DB_PORT", "5432");
+    private static final String DB_NAME = env("ACT_MCP_TEST_DB_NAME", "act-mcp-test");
+    private static final String DB_USER = env("ACT_MCP_DB_USERNAME", "act");
+    private static final String DB_PASSWORD = env("ACT_MCP_DB_PASSWORD", "act");
+    private static final String JDBC_PREFIX = "jdbc:postgresql://";
 
     static {
-        try {
-            TEST_DB = Files.createTempFile("act-mcp-test-", ".db");
-            Files.deleteIfExists(TEST_DB);
-        } catch (IOException ex) {
+        ensureTestDatabase();
+    }
+
+    private static String env(String name, String fallback) {
+        String value = System.getenv(name);
+        return value == null || value.isBlank() ? fallback : value;
+    }
+
+    private static void ensureTestDatabase() {
+        String adminUrl = JDBC_PREFIX + DB_HOST + ":" + DB_PORT + "/postgres";
+        try (Connection connection = DriverManager.getConnection(adminUrl, DB_USER, DB_PASSWORD);
+             Statement statement = connection.createStatement()) {
+            try (ResultSet existing = statement.executeQuery(
+                    "SELECT 1 FROM pg_database WHERE datname = '" + DB_NAME.replace("'", "''") + "'")) {
+                if (existing.next()) {
+                    return;
+                }
+            }
+            statement.execute("CREATE DATABASE \"" + DB_NAME.replace("\"", "\"\"") + "\"");
+        } catch (Exception ex) {
             throw new ExceptionInInitializerError(ex);
         }
     }
 
     @DynamicPropertySource
     static void datasourceProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", () -> "jdbc:sqlite:" + TEST_DB.toAbsolutePath());
-    }
-
-    @AfterAll
-    static void cleanUp() throws IOException {
-        Files.deleteIfExists(TEST_DB);
-        Files.deleteIfExists(Path.of(TEST_DB + "-wal"));
-        Files.deleteIfExists(Path.of(TEST_DB + "-shm"));
+        registry.add("spring.datasource.url",
+                () -> JDBC_PREFIX + DB_HOST + ":" + DB_PORT + "/" + DB_NAME);
+        registry.add("spring.datasource.username", () -> DB_USER);
+        registry.add("spring.datasource.password", () -> DB_PASSWORD);
     }
 
     @Autowired

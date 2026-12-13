@@ -5,12 +5,13 @@ spring:
   application:
     name: act-mcp
   datasource:
-    url: jdbc:sqlite:./data/act-mcp.db
-    driver-class-name: org.sqlite.JDBC
+    url: ${ACT_MCP_DB_URL:jdbc:postgresql://127.0.0.1:5432/act-mcp}
+    username: ${ACT_MCP_DB_USERNAME:act}
+    password: ${ACT_MCP_DB_PASSWORD:act}
+    driver-class-name: org.postgresql.Driver
     hikari:
       maximum-pool-size: 5
       minimum-idle: 1
-      connection-init-sql: PRAGMA foreign_keys = ON
       connection-test-query: SELECT 1
   sql:
     init:
