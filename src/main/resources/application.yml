@@ -5,7 +5,7 @@ spring:
   application:
     name: act-mcp
   datasource:
-    url: ${ACT_MCP_DB_URL:jdbc:postgresql://127.0.0.1:5432/act-mcp}
+    url: ${ACT_MCP_DB_URL:jdbc:postgresql://127.0.0.1:5432/act_mcp}
     username: ${ACT_MCP_DB_USERNAME:act}
     password: ${ACT_MCP_DB_PASSWORD:act}
     driver-class-name: org.postgresql.Driver

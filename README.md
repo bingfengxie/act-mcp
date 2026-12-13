@@ -51,10 +51,10 @@
 
 环境要求：JDK 21+、Maven 3.9+、PostgreSQL 15+。
 
-先创建数据库（默认库名 `act-mcp`，默认账号 `act/act`）：
+先创建数据库（默认库名 `act_mcp`，默认账号 `act/act`）：
 
 ```sql
-CREATE DATABASE "act-mcp";
+CREATE DATABASE act_mcp;
 ```
 
 ```bash
@@ -91,7 +91,7 @@ server:
 
 spring:
   datasource:
-    url: ${ACT_MCP_DB_URL:jdbc:postgresql://127.0.0.1:5432/act-mcp}
+    url: ${ACT_MCP_DB_URL:jdbc:postgresql://127.0.0.1:5432/act_mcp}
     username: ${ACT_MCP_DB_USERNAME:act}
     password: ${ACT_MCP_DB_PASSWORD:act}
 ```
@@ -99,7 +99,7 @@ spring:
 - 修改端口：启动时追加 `--server.port=9090`
 - 修改数据库：设置 `ACT_MCP_DB_URL` / `ACT_MCP_DB_USERNAME` / `ACT_MCP_DB_PASSWORD` 环境变量，或启动时传入对应的 `--spring.datasource.*` 参数
 - `product_activity.act_id` 通过 PostgreSQL 外键 `ON DELETE CASCADE` 关联大活动；服务层删除大活动时也会显式清理商品活动，双重保证不会产生脏数据
-- 测试默认使用独立库 `act-mcp-test`（启动时自动创建），可通过 `ACT_MCP_TEST_DB_HOST/PORT/NAME` 覆盖
+- 单元测试与应用程序共用 `act_mcp` 库，但只插入/清理带 `__it__` 前缀的测试数据，不会删除库、清空表或修改真实记录
 
 ## 数据表
 

@@ -5,6 +5,7 @@ import com.actmcp.controller.ProductActivityController;
 import com.actmcp.controller.StatsController;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,18 +15,13 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.web.client.RestClient;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.ResultSet;
-import java.sql.Statement;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -43,45 +39,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class ActivityApiIntegrationTest {
 
-    private static final String DB_HOST = env("ACT_MCP_TEST_DB_HOST", "127.0.0.1");
-    private static final String DB_PORT = env("ACT_MCP_TEST_DB_PORT", "5432");
-    private static final String DB_NAME = env("ACT_MCP_TEST_DB_NAME", "act-mcp-test");
-    private static final String DB_USER = env("ACT_MCP_DB_USERNAME", "act");
-    private static final String DB_PASSWORD = env("ACT_MCP_DB_PASSWORD", "act");
-    private static final String JDBC_PREFIX = "jdbc:postgresql://";
-
-    static {
-        ensureTestDatabase();
-    }
-
-    private static String env(String name, String fallback) {
-        String value = System.getenv(name);
-        return value == null || value.isBlank() ? fallback : value;
-    }
-
-    private static void ensureTestDatabase() {
-        String adminUrl = JDBC_PREFIX + DB_HOST + ":" + DB_PORT + "/postgres";
-        try (Connection connection = DriverManager.getConnection(adminUrl, DB_USER, DB_PASSWORD);
-             Statement statement = connection.createStatement()) {
-            try (ResultSet existing = statement.executeQuery(
-                    "SELECT 1 FROM pg_database WHERE datname = '" + DB_NAME.replace("'", "''") + "'")) {
-                if (existing.next()) {
-                    return;
-                }
-            }
-            statement.execute("CREATE DATABASE \"" + DB_NAME.replace("\"", "\"\"") + "\"");
-        } catch (Exception ex) {
-            throw new ExceptionInInitializerError(ex);
-        }
-    }
-
-    @DynamicPropertySource
-    static void datasourceProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url",
-                () -> JDBC_PREFIX + DB_HOST + ":" + DB_PORT + "/" + DB_NAME);
-        registry.add("spring.datasource.username", () -> DB_USER);
-        registry.add("spring.datasource.password", () -> DB_PASSWORD);
-    }
+    /**
+     * The tests share the application database ({@code act_mcp}).  Every row
+     * they create is tagged with this prefix, so cleanup touches only test
+     * data and never the application's real records.
+     */
+    private static final String IT_PREFIX = "__it__";
 
     @Autowired
     private MockMvc mockMvc;
@@ -105,18 +68,32 @@ class ActivityApiIntegrationTest {
     private JdbcTemplate jdbcTemplate;
 
     @BeforeEach
-    void clearDatabase() {
-        jdbcTemplate.update("DELETE FROM product_activity");
-        jdbcTemplate.update("DELETE FROM big_activity");
+    @AfterEach
+    void cleanupTestData() {
+        // Only rows created by this test suite (tagged IT_PREFIX) are touched;
+        // real application records are never deleted or truncated.
+        jdbcTemplate.update(
+                "DELETE FROM product_activity WHERE upc LIKE ? OR act_id IN "
+                        + "(SELECT id FROM big_activity WHERE name LIKE ?)",
+                IT_PREFIX + "%", IT_PREFIX + "%");
+        jdbcTemplate.update(
+                "DELETE FROM big_activity WHERE name LIKE ?", IT_PREFIX + "%");
     }
 
     @Test
     void supportsFullCrudForBothTablesAndCascadeDelete() throws Exception {
+        long baseBig = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM big_activity", Long.class);
+        long baseProduct = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM product_activity", Long.class);
+        BigDecimal baseBudget = jdbcTemplate.queryForObject(
+                "SELECT COALESCE(SUM(budget), 0) FROM big_activity", BigDecimal.class);
+
         MvcResult bigResult = mockMvc.perform(post("/api/big-activities")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
-                                  "name": "测试大活动",
+                                  "name": "__it__ 测试大活动",
                                   "actType": 1,
                                   "startTime": "2026-10-01T00:00",
                                   "endTime": "2026-10-31T23:59",
@@ -127,7 +104,7 @@ class ActivityApiIntegrationTest {
                                 }
                                 """))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.name").value("测试大活动"))
+                .andExpect(jsonPath("$.name").value("__it__ 测试大活动"))
                 .andExpect(jsonPath("$.actType").value(1))
                 .andExpect(jsonPath("$.createdBy").value("alice"))
                 .andExpect(jsonPath("$.productCount").value(0))
@@ -142,13 +119,13 @@ class ActivityApiIntegrationTest {
                                   "actId": %d,
                                   "poiId": "9007199254740993",
                                   "skuId": "9001",
-                                  "upc": "6901234567890",
+                                  "upc": "__it__6901234567890",
                                   "productDiscountJson": "{\\"price\\":9.9}",
                                   "operator": "alice"
                                 }
                                 """.formatted(bigId)))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.actName").value("测试大活动"))
+                .andExpect(jsonPath("$.actName").value("__it__ 测试大活动"))
                 .andExpect(jsonPath("$.actType").value(1))
                 .andExpect(jsonPath("$.poiId").value("9007199254740993"))
                 .andExpect(jsonPath("$.skuId").value("9001"))
@@ -164,7 +141,7 @@ class ActivityApiIntegrationTest {
                                   "actId": %d,
                                   "actType": 2,
                                   "poiId": "1002",
-                                  "upc": "6901234567890",
+                                  "upc": "__it__6901234567890",
                                   "productDiscountJson": "{}",
                                   "operator": "carol"
                                 }
@@ -176,7 +153,7 @@ class ActivityApiIntegrationTest {
                 .andExpect(jsonPath("$.updatedBy").value("carol"));
 
         mockMvc.perform(get("/api/big-activities")
-                        .param("keyword", "测试")
+                        .param("keyword", "__it__")
                         .param("page", "1")
                         .param("size", "10"))
                 .andExpect(status().isOk())
@@ -194,7 +171,7 @@ class ActivityApiIntegrationTest {
                         .content("""
                                 {
                                   "id": %d,
-                                  "name": "测试大活动（更新）",
+                                  "name": "__it__ 测试大活动（更新）",
                                   "actType": 1,
                                   "startTime": "2026-10-01T00:00",
                                   "endTime": "2026-11-01T23:59",
@@ -205,21 +182,26 @@ class ActivityApiIntegrationTest {
                                 }
                                 """.formatted(bigId)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.name").value("测试大活动（更新）"))
+                .andExpect(jsonPath("$.name").value("__it__ 测试大活动（更新）"))
                 .andExpect(jsonPath("$.audienceScope").value("NEW"))
                 .andExpect(jsonPath("$.createdBy").value("alice"))
                 .andExpect(jsonPath("$.updatedBy").value("bob"));
 
-        mockMvc.perform(get("/api/stats"))
+        MvcResult statsResult = mockMvc.perform(get("/api/stats"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.bigActivityCount").value(1))
-                .andExpect(jsonPath("$.productActivityCount").value(1))
-                .andExpect(jsonPath("$.totalBudget").value(2000));
+                .andReturn();
+        JsonNode stats = objectMapper.readTree(
+                statsResult.getResponse().getContentAsString());
+        assertThat(stats.get("bigActivityCount").asLong()).isEqualTo(baseBig + 1);
+        assertThat(stats.get("productActivityCount").asLong())
+                .isEqualTo(baseProduct + 1);
+        assertThat(stats.get("totalBudget").decimalValue())
+                .isEqualByComparingTo(baseBudget.add(new BigDecimal("2000")));
 
         mockMvc.perform(delete("/api/big-activities/{id}", bigId))
                 .andExpect(status().isNoContent());
 
-        mockMvc.perform(get("/api/product-activities"))
+        mockMvc.perform(get("/api/product-activities").param("keyword", IT_PREFIX))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(0));
 
@@ -300,7 +282,7 @@ class ActivityApiIntegrationTest {
                         .content("""
                                 {
                                   "bigActivity": {
-                                    "name": "组合创建大活动",
+                                    "name": "__it__ 组合创建大活动",
                                     "actType": 1,
                                     "startTime": "2026-10-01T00:00",
                                     "endTime": "2026-10-31T23:59",
@@ -313,7 +295,7 @@ class ActivityApiIntegrationTest {
                                     {
                                       "poiId": "9007199254740993",
                                       "skuId": "9001",
-                                      "upc": "6901234567890",
+                                      "upc": "__it__6901234567890",
                                       "productDiscountJson": "{\\"price\\":9.9}"
                                     },
                                     {
@@ -334,7 +316,7 @@ class ActivityApiIntegrationTest {
         JsonNode products = body.at("/productActivities");
         assertThat(products.size()).isEqualTo(2);
         assertThat(products.get(0).get("actId").asLong()).isEqualTo(bigId);
-        assertThat(products.get(0).get("actName").asText()).isEqualTo("组合创建大活动");
+        assertThat(products.get(0).get("actName").asText()).isEqualTo("__it__ 组合创建大活动");
         assertThat(products.get(0).get("actType").asInt()).isEqualTo(1);
         assertThat(products.get(0).get("poiId").asText()).isEqualTo("9007199254740993");
         assertThat(products.get(0).get("skuId").asText()).isEqualTo("9001");
@@ -358,7 +340,7 @@ class ActivityApiIntegrationTest {
                         .content("""
                                 {
                                   "bigActivity": {
-                                    "name": "应回滚的大活动",
+                                    "name": "__it__ 应回滚的大活动",
                                     "actType": 1,
                                     "startTime": "2026-10-01T00:00",
                                     "endTime": "2026-10-31T23:59",
@@ -374,11 +356,11 @@ class ActivityApiIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("不是合法的 JSON")));
 
-        mockMvc.perform(get("/api/big-activities"))
+        mockMvc.perform(get("/api/big-activities").param("keyword", IT_PREFIX))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(0));
 
-        mockMvc.perform(get("/api/product-activities"))
+        mockMvc.perform(get("/api/product-activities").param("keyword", IT_PREFIX))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(0));
     }
@@ -390,7 +372,7 @@ class ActivityApiIntegrationTest {
                         .content("""
                                 {
                                   "bigActivity": {
-                                    "name": "校验失败的大活动",
+                                    "name": "__it__ 校验失败的大活动",
                                     "actType": 1,
                                     "startTime": "2026-10-01T00:00",
                                     "endTime": "2026-10-31T23:59",
@@ -406,7 +388,7 @@ class ActivityApiIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.fieldErrors['productActivities[1].poiId']").exists());
 
-        mockMvc.perform(get("/api/big-activities"))
+        mockMvc.perform(get("/api/big-activities").param("keyword", IT_PREFIX))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(0));
     }
@@ -459,7 +441,7 @@ class ActivityApiIntegrationTest {
                 "params", Map.of(
                         "name", "create_big_activity",
                         "arguments", Map.of(
-                                "name", "MCP 测试活动",
+                                "name", "__it__ MCP 测试活动",
                                 "actType", 2,
                                 "startTime", "2026-11-01T00:00",
                                 "endTime", "2026-11-10T23:59",
@@ -471,7 +453,7 @@ class ActivityApiIntegrationTest {
         assertThat(createdResponse.at("/result/isError").asBoolean()).isFalse();
         JsonNode created = objectMapper.readTree(createdResponse.at("/result/content/0/text").asText());
         long bigId = created.get("id").asLong();
-        assertThat(created.get("name").asText()).isEqualTo("MCP 测试活动");
+        assertThat(created.get("name").asText()).isEqualTo("__it__ MCP 测试活动");
         assertThat(created.get("createdBy").asText()).isEqualTo("junit-agent");
 
         JsonNode productResponse = callMcp(sessionId, Map.of(
@@ -492,7 +474,7 @@ class ActivityApiIntegrationTest {
                 "params", Map.of(
                         "name", "create_big_activity_with_products",
                         "arguments", Map.of(
-                                "name", "MCP 组合活动",
+                                "name", "__it__ MCP 组合活动",
                                 "actType", 3,
                                 "startTime", "2026-11-01T00:00",
                                 "endTime", "2026-11-10T23:59",
